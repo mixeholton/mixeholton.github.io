@@ -1,0 +1,419 @@
+# SPIREBORN (working title): MOBA blueprint for Unity
+
+> An original 5v5 lane-battle game in the genre that League of Legends and Dota made popular.
+> **Not a League of Legends remake.** No Riot names, characters, maps, art, sounds or UI layouts.
+> The genre's mechanics (lanes, towers, minion waves, last-hitting, items, fog of war) are shared
+> across the genre and are fine to use. Its identity has to be our own: see [§13 Naming](#13-naming-and-identity).
+
+Confidence tags used in this document:
+**[Certain]** = documented or verified · **[Likely]** = strong inference or industry practice ·
+**[Guessing]** = an informed default that must be checked or measured before you rely on it.
+
+---
+
+## 0. The hard truths first
+
+1. **[Certain] An agent loop cannot "finish" this game.** League of Legends has been built by hundreds of
+   people over 15+ years. A loop of Claude iterations can build the simulation, bots, netcode, tests and a
+   playable Unity client. It cannot judge *fun*. Fun comes from human playtests (§11.6), and the loop
+   must stop and ask for them.
+2. **[Certain] The cloud container that runs `/loop` has no Unity Editor and no Unity licence.**
+   That is why this blueprint puts the entire game rule set in a **pure C# simulation** (§2) that builds and
+   tests with the plain .NET SDK. Unity-side work (scenes, prefabs, shaders, PlayMode tests) needs either
+   a machine with Unity attached to the session, or GameCI with a licence secret (§11.5).
+3. **[Likely] Scope kills more MOBAs than tech does.** The MVP is **one map, 3v3 on two lanes, six characters,
+   ~20 items, bots and private online matches.** 5v5 and three lanes come after the MVP is fun.
+4. **[Likely] This repository is your GitHub Pages site.** Anything committed here can be served publicly by
+   Pages. Move the game into its own repository before the first line of Unity code (decision D4).
+
+---
+
+## 1. Technology decisions (with the reason for each)
+
+| Area | Decision | Why | Rejected alternatives |
+|---|---|---|---|
+| Engine | **Unity 6.7 LTS** (pin the exact patch in `ProjectVersion.txt`) | [Likely] Newest LTS (released 9 Dec 2026), 2 years of patches, CoreCLR groundwork for Unity 7. Fall back to 6.3 LTS only if a package we need is not yet compatible. | Tech-stream releases (no LTS guarantees). |
+| Render pipeline | **URP, Forward+** | [Likely] Scales from integrated GPUs to high-end, SRP Batcher, many lights for ability VFX. | HDRP (too heavy for a top-down 144 fps game), Built-in (legacy). |
+| Architecture | **Sim / View split**: rules in a pure C# assembly with `noEngineReferences: true`; Unity only renders, plays audio and reads input. | [Certain] The same code runs on the dedicated server, in headless bot matches, in `dotnet test` and inside Unity. [Likely] This is the single biggest win for testability and server cost. | Putting gameplay in MonoBehaviours (untestable headless, server needs a Unity build). |
+| Network model | **Server-authoritative state sync** at a fixed **30 Hz** tick; snapshot deltas; client-side prediction only for the local character's movement; everything else interpolated ~100 ms behind. | [Likely] The model League of Legends itself uses. Lockstep (Dota 1 / RTS style) leaks fog of war to every client (maphacks) and makes reconnects and late joiners painful. | Deterministic lockstep, P2P rollback. |
+| Transport | **LiteNetLib** (reliable-ordered + unreliable-sequenced channels over UDP) | [Certain] Pure C#, runs in Unity *and* in a plain .NET server process, has built-in latency and packet-loss simulation for tests. | Unity Transport (UTP is tied to the Unity runtime), Photon Fusion (paid, vendor lock-in, wants its own sim model). |
+| Unity netcode packages | **Not used for gameplay.** | [Likely] Netcode for GameObjects targets small co-op games. Netcode for Entities is the credible first-party option, but it forces the whole game into DOTS and its prediction model is built for shooters. Re-evaluate NFE only if the custom netcode milestone (M5) slips badly. | |
+| Simulation numbers | **`float` on the server; determinism guaranteed per build and platform, not across platforms.** | [Likely] Only the server simulates authoritatively, so cross-platform float determinism is not needed. Same build + same seed + same inputs → identical state hash, which is enough for replays and bug repro. This is the approach Riot described in its "Determinism in League of Legends" articles. | Fixed-point math everywhere (slower, harder to write, only needed for lockstep). |
+| Randomness | Own **PCG32** generator, one stream per match, seeded by the server. | [Certain] `System.Random` and `UnityEngine.Random` are not guaranteed stable across runtimes. | |
+| Data | Characters, abilities, items in **ScriptableObjects** for designers, exported to versioned JSON that the sim loads. | [Likely] The server must not depend on the Unity asset database. | Hard-coded C# per ability (unscalable). |
+| Server process | **.NET 10 console app**, headless, one process per match (later: many matches per process). | [Likely] Starts in milliseconds, no Unity licence or GPU on servers, easy to containerise. | Unity dedicated-server build (heavier, slower boot, licence implications). |
+| CI | **GitHub Actions**: `dotnet test` + bot soak on every push; **GameCI** for Unity EditMode/PlayMode tests and builds. | [Certain] GameCI is the standard way to run Unity in GitHub Actions; it needs a Unity licence secret. | |
+| Profiling | Unity Profiler, Memory Profiler, Frame Debugger, Profile Analyzer, Performance Testing package; `dotnet-counters` / `dotnet-trace` on the server. | [Certain] All first-party and free. | |
+
+---
+
+## 2. Solution architecture
+
+```
+spireborn/
+├─ sim/                         pure C#, netstandard2.1 + net10.0, NO UnityEngine
+│  ├─ Spireborn.Sim/            world, entities, systems, abilities, map, pathing, fog
+│  ├─ Spireborn.Sim.Tests/      NUnit: unit, property, determinism, golden replays
+│  ├─ Spireborn.Bots/           utility-AI bots (emit the same commands as players)
+│  ├─ Spireborn.Net/            protocol, snapshot encode/decode, LiteNetLib glue
+│  ├─ Spireborn.Server/         headless match server (console app)
+│  └─ Spireborn.Harness/        CLI: run N bot matches at max speed, soak, balance reports
+├─ unity/                       Unity 6.7 LTS project
+│  ├─ Packages/                 Sim + Net imported as source (asmdef) or as local UPM package
+│  └─ Assets/Spireborn/
+│     ├─ View/                  entity views, interpolation buffers, VFX/SFX triggers
+│     ├─ Input/                 Input System actions → sim Commands
+│     ├─ UI/                    UI Toolkit HUD, shop, scoreboard, minimap
+│     ├─ Content/               ScriptableObjects (characters, abilities, items) + exporter
+│     └─ Tests/                 EditMode + PlayMode + Performance tests
+└─ tools/                       verify.sh, content export, replay viewer, CI scripts
+```
+
+**[Certain] Rule:** `Spireborn.Sim` must compile without `UnityEngine`. The asmdef sets
+`noEngineReferences: true`, and the PostToolUse lint hook (§12) flags violations as you edit.
+
+### 2.1 Simulation core
+
+- **Fixed tick:** 30 Hz (33.3 ms). Each tick: `ApplyCommands → Ai(minions, monsters) → Movement → Combat →
+  Projectiles → StatusEffects → Economy → Vision → Cleanup → Events`. The order is fixed and tested.
+- **Entity storage:** struct-of-arrays per component type in pooled, pre-sized arrays, using dense IDs with a
+  generation counter (`EntityId = index | generation << 20`). No per-tick allocation. **[Likely]** A MOBA has
+  only ~200 to 400 live entities, so a full ECS framework is unnecessary. Cache-friendly arrays are enough.
+- **Commands (the only way to change the world):** `Move(point)`, `AttackMove(point)`, `Attack(target)`,
+  `Cast(slot, point|target|direction)`, `Stop`, `Buy(item)`, `Sell(slot)`, `LevelUp(slot)`, `Recall`, `Ping`.
+  Players, bots, replays and tests all go through this single path.
+- **Events out:** `Damaged`, `Healed`, `Died`, `AbilityCast`, `ProjectileSpawned`, `GoldGained` and so on.
+  The view layer turns events into VFX, SFX and floating text. The sim never knows about visuals.
+- **State hash:** xxHash64 over all component arrays every tick (debug) or every N ticks (release).
+  Used by determinism tests, golden replays and desync diagnostics.
+
+### 2.2 Gameplay systems
+
+- **Stats:** base + per-level growth, modifiers in three buckets applied in a fixed order:
+  `(base + flatSum) × (1 + percentAddSum) × percentMultProduct`. Each modifier has a source ID, so it can be
+  removed exactly.
+- **Damage pipeline:** `raw → armor/resist mitigation (100/(100+x) style curve) → shields → health`, with
+  pre- and post-mitigation hooks for passives. True, physical and magic damage types.
+- **Abilities as data:** an ability = targeting (point, unit, direction, self, area) + cast time + cooldown +
+  cost + a list of **effects** (Damage, Heal, Shield, ApplyStatus, Dash, Knockback, SpawnProjectile, SpawnArea,
+  SpawnUnit, ModifyStat). Ninety percent of kits are compositions of these effects; the rest get a small
+  scripted hook. **[Likely]** This is what makes adding character #7 a data task instead of an engineering task.
+- **Status effects:** stun, root, slow (strongest applies; no stacking), silence, knock-up, stealth, haste,
+  damage over time. Crowd-control rules are written once and tested once.
+- **Economy:** passive gold, last-hit gold, kill/assist gold with bounties, experience shared in range, items with
+  build paths, recall-to-shop.
+- **Map:** two lanes (MVP) → three lanes, jungle camps, two neutral objectives, base core.
+- **Pathfinding:** Unity bakes the NavMesh; an exporter writes polygons to JSON; the sim runs **A\* over the
+  navmesh polygons + funnel-algorithm string pulling**. Minions follow lane waypoints with local separation
+  steering. Characters get **RVO-lite** avoidance against minions only. **[Guessing]** Measure before reaching
+  for flow fields.
+- **Spatial queries:** uniform grid hash (cell ≈ 4 m) for range checks, area effects and target acquisition.
+- **Fog of war:** server-side visibility grid per team (cell 0.5 to 1 m), recomputed at 10 Hz with
+  shadowcasting against walls and brush. **[Certain] The server sends a unit to a client only if that
+  client's team can see it**, which makes maphacks impossible by construction.
+
+### 2.3 View layer (Unity)
+
+- One `EntityView` per networked entity, pooled. Views read **interpolated** state between two snapshots
+  (render time = server time − 100 ms) and never write gameplay state.
+- The local character uses **prediction**: run the shared movement code locally on input, reconcile against
+  the server position with a smoothed correction (snap if error > 1.5 m, blend over 100 ms otherwise).
+- Ability casts start their wind-up animation and sound locally on input (cosmetic only), so the game
+  never feels like it is waiting for the server. Damage numbers appear only when the server confirms.
+
+---
+
+## 3. Netcode details
+
+| Topic | Decision |
+|---|---|
+| Tick / send rate | Server 30 Hz simulation, 30 Hz snapshots; client input sent on the same frame it is produced (do not wait for a tick boundary). |
+| Snapshot encoding | Delta against the last snapshot the client acknowledged; bit-packed, quantised positions (1 cm), angles (8 bit), health as integers. Target **< 8 kB/s per client** at 3v3. **[Guessing]**: measure. |
+| Channels | Unreliable-sequenced for snapshots; reliable-ordered for commands that must not be lost (buy, level up, chat). Movement commands are unreliable but resent each frame until acknowledged. |
+| Interest management | Fog-of-war culling (§2.2) + distance culling for visible units. |
+| Lag | Hit detection is server-side on server state; projectiles are slow enough that no rewind is needed. **[Likely]** MOBAs do not need FPS-style lag compensation. |
+| Reconnect | Server keeps the slot alive with the character idling (bot can take over after 60 s); the client asks for a full snapshot and resumes. |
+| Replays | Store seed + build ID + command stream. Re-simulate on the same build. Small files (≈ 1 to 3 MB per match). |
+| Security | Server validates every command (cooldowns, range, cost, line of sight). The client is never trusted. Encrypt the session with a per-match key issued by the matchmaker. |
+| Test harness | LiteNetLib's built-in simulation: 0 to 250 ms latency, 0 to 10% loss, jitter. Bots play full matches through it in CI (§11.3). |
+
+---
+
+## 4. Performance budgets
+
+| Target | Budget |
+|---|---|
+| Client frame rate | **144 fps** on a mid-range GPU at 1440p; **60 fps** minimum on integrated graphics (Iris Xe / Radeon 780M class) at 1080p low. **[Guessing]**: confirm the min-spec with real hardware. |
+| Client CPU frame | ≤ 6.9 ms main thread at 144 fps; ≤ 4 ms for game scripts. |
+| GC | **0 bytes allocated per frame** in steady-state gameplay (Profiler: GC Alloc column). |
+| Draw calls / SetPass | ≤ 1,500 draw calls, ≤ 150 SetPass calls in a team fight. |
+| Server tick | ≤ 3 ms per tick per 3v3 match, ≤ 5 ms for 5v5, so one core hosts several matches. |
+| Input latency | Click → move indicator → character turning in the same frame (predicted). |
+| Load | Match load ≤ 15 s on SSD. |
+
+### 4.1 Techniques that matter for this genre
+
+- **Minions (up to ~100 on screen):** GPU instancing with **vertex animation textures (VAT)** or GPU skinning
+  instead of 100 Animators. **[Likely]** The single biggest client CPU saving in this genre.
+- **Characters (6 to 10):** normal Animator or Playables; layers for upper body casting while moving.
+- **SRP Batcher** for all materials; shared shaders; texture atlases; LODs on map props; occlusion is mostly
+  pointless for a top-down camera, so rely on frustum culling and LODs.
+- **Fog of war on the GPU:** the team visibility grid uploaded as an R8 texture, blurred and reprojected in a
+  full-screen pass or sampled in materials.
+- **VFX:** VFX Graph only where GPU compute is guaranteed; otherwise Particle System with pooled instances.
+  Hard caps per effect type.
+- **UI:** UI Toolkit; split static and dynamic panels; health bars drawn as one instanced mesh, not as 100
+  canvases.
+- **Pooling everywhere:** projectiles, VFX, floating text, views, audio sources.
+- **Burst + Jobs** for the client-side heavy hitters only (health-bar layout, fog upload, VAT updates). The
+  sim stays plain C# so it can run outside Unity.
+- **No** `GameObject.Find`, `FindObjectOfType`, `SendMessage`, `GetComponent` in per-frame code, LINQ or
+  `foreach` over interfaces in hot paths, string concatenation per frame. The lint hook flags the obvious cases.
+
+---
+
+## 5. Game feel: what makes it smooth and fun
+
+**[Likely]** In this genre "feel" is mostly **responsiveness + readability + feedback**:
+
+1. **Zero perceived input lag.** Predict the local character's movement; show the click marker instantly;
+   start the cast animation on key press.
+2. **Input buffering.** A key pressed up to 150 ms before the current action ends is queued, not dropped.
+   **[Guessing]** Tune 100 to 200 ms in playtests.
+3. **Animation cancelling and attack timing.** Separate *wind-up* (cancellable) from *back-swing*
+   (cancellable by movement). Expose attack timing clearly; skilled players feel rewarded.
+4. **Quick cast, quick cast with indicator, and normal cast** as per-key options; attack-move; self-cast modifier.
+5. **Telegraphs** that are honest: the indicator equals the real hitbox. Enemy telegraphs are team-coloured and
+   readable in under 200 ms.
+6. **Hit feedback:** a hit flash on the target, a short impact sound, a small number pop, a micro camera shake
+   only for the local player's big hits. Hit-stop of 30 to 60 ms on heavy ultimates only.
+7. **Audio layering:** every ability has cast, travel, impact and an audible cue for enemies off-screen.
+8. **Readability:** silhouettes distinct at default zoom; one colour language (allies blue/cyan, enemies red/orange,
+   neutral yellow); characters readable at 50% screen-space size.
+9. **Camera:** smooth edge-pan, locked/unlocked toggle, space to centre, no motion sickness from shake.
+10. **Pacing targets:** first meaningful fight by minute 3, matches 18 to 25 min (3v3) or 25 to 35 min (5v5),
+    comeback mechanics through bounties.
+
+Reading list for this section: Steve Swink, *Game Feel* (2008); Jonasson & Purho, "Juice it or lose it"
+(GDC Europe 2012).
+
+---
+
+## 6. Bots
+
+**[Certain] Bots send exactly the same `Command`s as human players.** That is what lets one bot codebase do
+four jobs: fill matches, run headless soak tests, generate balance data and act as network test clients.
+
+### 6.1 Architecture: utility AI with a thin behaviour layer
+
+- **Perception:** a per-bot view filtered by its team's fog of war (bots must not cheat; cheating bots teach
+  players wrong habits and make balance data useless).
+- **Considerations → scores:** each candidate action (last-hit, harass, retreat, use ability X on Y, buy, recall,
+  take objective, group up) scores 0 to 1 from curves over inputs (health %, enemy health %, gold, cooldowns,
+  wave state, distance to tower, numbers advantage). Highest score wins, with a small commitment bonus to avoid
+  dithering. Reference: Dave Mark's GDC talks on infinite-axis utility AI.
+- **Execution:** short state machines per action (e.g. Retreat → path to tower → recall when safe).
+- **Team brain:** a lightweight coordinator assigns lanes, calls objectives and groups for fights.
+
+### 6.2 Difficulty tiers
+
+| Tier | Behaviour | Purpose |
+|---|---|---|
+| Dummy | Follows lane, auto-attacks, never retreats | Smoke tests, tutorial |
+| Easy | Last-hits poorly, slow reactions (400 ms), no combos | New players |
+| Medium | Trades, retreats, basic combos, 250 ms reactions | Co-op vs AI |
+| Hard | Wave management, objective timers, focus fire, 150 ms reactions | Practice, balance data |
+
+Reaction time is an **artificial delay on perception**, not on execution, so bots feel human.
+
+### 6.3 What bots test
+
+- **Soak:** 1,000 headless matches per night at max speed. Invariants: no exceptions, no NaN positions,
+  no unit stuck > 10 s, every match ends in < 60 sim-minutes, gold and XP totals are conserved.
+- **Balance:** win rate per character and per item across Hard-vs-Hard matches; flag anything outside 45 to 55%.
+- **Network:** 6 bot clients play through LiteNetLib with 150 ms latency and 5% loss; the match must finish and
+  final state hashes on server and replay must match.
+- **Performance:** the Harness reports server ms/tick p50/p95/p99 for every soak run; fail CI on regressions > 10%.
+
+---
+
+## 7. Multiplayer services
+
+| Need | MVP | Later |
+|---|---|---|
+| Identity | Steam auth tickets or Unity Authentication | Own account service |
+| Lobby / parties | Simple lobby server (same .NET codebase) | Parties, invites, friends |
+| Matchmaking | Private lobbies + "fill with bots" | Glicko-2 or TrueSkill-style MMR, role queue |
+| Hosting | One VPS running a server pool (Docker) | Edgegap / AWS GameLift / Agones on Kubernetes **[Guessing]**: compare pricing when you get there |
+| Persistence | Match history in Postgres | Stats, progression |
+| Telemetry | Match summary JSON uploaded per match | Dashboards for balance |
+| Crash reporting | Unity Cloud Diagnostics or Sentry | |
+
+---
+
+## 8. Content pipeline
+
+- Characters: concept sheet → greybox capsule with correct radius → gameplay tuned on greybox → final model.
+  **Gameplay is finished on greyboxes before art is spent.**
+- Abilities authored in ScriptableObjects, exported to JSON by a menu command and by CI; JSON is the source the
+  sim and server load. A schema version number in every file.
+- Localisation keys from day one (Unity Localization package).
+- Audio: FMOD or Unity audio with mixer groups for ally, enemy, UI and ambience.
+
+---
+
+## 9. UX and polish checklist (release blockers)
+
+- Tutorial vs a Dummy bot; practice tool with cooldown reset.
+- Settings: key rebinding, quick-cast per key, camera options, colour-blind palettes, UI scale, audio sliders,
+  frame cap, V-sync.
+- HUD: ability bar with cooldown sweep, health/mana, gold, item slots, minimap with pings, scoreboard, kill feed.
+- Death recap; end-of-match stats; reconnect button; graceful server-full and version-mismatch messages.
+- Accessibility: subtitles for voice, no information conveyed by colour alone.
+
+---
+
+## 10. Milestones
+
+See [`PROGRESS.md`](PROGRESS.md) for the live checklist the loop works through. Summary:
+
+| ID | Milestone | Needs Unity? |
+|---|---|---|
+| M0 | Decisions (name, scope, repo, Unity access) | No (needs **you**) |
+| M1 | Sim core skeleton + determinism tests | No |
+| M2 | Combat, stats, abilities, effects, economy | No |
+| M3 | Map, minions, towers, core, win condition, full bot-vs-bot match headless | No |
+| M4 | Utility-AI bots, soak harness, balance report | No |
+| M5 | Network server + protocol + bot clients over simulated bad networks | No |
+| M6 | Unity client: view layer, input, camera, HUD, prediction | **Yes** |
+| M7 | Game-feel pass, VFX/SFX hooks, first human playtest | **Yes** + humans |
+| M8 | Performance pass against §4 budgets | **Yes** |
+| M9 | Online services: lobby, hosting, reconnect, replays | Partly |
+| M10 | Polish, onboarding, settings, release candidate | **Yes** + humans |
+
+M1 to M5 are fully automatable in a cloud loop. M6+ need Unity on an attached machine or GameCI.
+
+---
+
+## 11. Testing strategy
+
+### 11.1 Pyramid
+
+1. **Sim unit tests** (NUnit, `dotnet test`): stats, damage maths, each effect, each status, pathing cases.
+2. **Property tests** (FsCheck): "damage is never negative", "health stays in [0, max]", "cooldowns never go below 0".
+3. **Determinism test:** run the same seed + command stream twice → identical state hash at every tick.
+4. **Golden replays:** recorded matches re-simulated on every commit; a changed hash means a gameplay change
+   that must be intended (update the golden file in the same commit, with a reason).
+5. **Bot soak + invariants** (§6.3).
+6. **Network chaos tests** (§3).
+7. **Unity EditMode tests:** content export validates every ScriptableObject; no missing references.
+8. **Unity PlayMode tests:** load the map, spawn views, run 60 s of a bot match in a scene, assert no errors.
+9. **Performance tests** (Unity Performance Testing package): fixed camera team-fight scene, record frame times;
+   fail on regressions.
+10. **Human playtests** (§11.6). Nothing replaces them.
+
+### 11.2 Definition of done for any task
+
+- Tests written first for sim work, and they pass.
+- `tools/verify.sh` exits 0.
+- No new allocations in hot paths (checked by test or profiler capture).
+- `PROGRESS.md` updated with the evidence (test counts, timings).
+
+### 11.5 CI
+
+- `push`: build sim, `dotnet test`, 50-match bot soak, golden replays, lint.
+- `nightly`: 1,000-match soak, balance report, network chaos, server perf trend.
+- `unity` (GameCI, needs `UNITY_LICENSE` secret): EditMode + PlayMode + performance tests, Windows build.
+
+### 11.6 Playtests (the only test for fun)
+
+- Every two weeks once M7 starts; 3 to 6 people; record screen + voice; a short questionnaire (most fun moment,
+  most frustrating moment, which character felt bad, did you understand why you died).
+- Results go into `PROGRESS.md` as tasks. The loop does not mark M7 or M10 done without a logged playtest.
+
+---
+
+## 12. Automation: skill, loop, goal and hooks
+
+Files in this repository:
+
+| File | What it does |
+|---|---|
+| `.claude/skills/moba-dev/SKILL.md` | One disciplined iteration: read progress, pick one task, test-first, implement, verify, log, commit. |
+| `.claude/hooks/moba-context.sh` (SessionStart) | Injects the current milestone, the next tasks and open blockers into every new or resumed session. |
+| `.claude/hooks/moba-lint.sh` (PostToolUse on Edit/Write) | Flags Unity references in the sim, unstable randomness/time sources, and known per-frame performance traps in C# you just edited. |
+| `.claude/hooks/moba-stop-gate.sh` (Stop) | If `moba/` has uncommitted changes and the gate is ON in `PROGRESS.md`, runs `moba/tools/verify.sh` and refuses to stop while it fails (one retry per turn, so it cannot loop forever). |
+| `moba/tools/verify.sh` | Runs whatever exists: lint, `dotnet test`, bot soak, Unity tests (if `UNITY_PATH` is set). Reports SKIPPED steps clearly. |
+
+### How to drive it
+
+- **Self-paced loop:** `/loop /moba-dev`: one task per iteration, self-paced.
+- **Fixed cadence:** `/loop 30m /moba-dev`.
+- **Goal-driven (runs until a condition holds):**
+  `/goal Every task under M1 in moba/PROGRESS.md is checked, moba/tools/verify.sh exits 0 and the output shows the test count, or stop after 30 turns`
+  ([Certain] `/goal` is a session-scoped Stop hook judged by a small model; it cannot run tools, so the skill
+  always prints its evidence.)
+- **One iteration by hand:** `/moba-dev`.
+
+**[Certain]** The loop stops itself and writes a `Blocked:` line in `PROGRESS.md` when it needs a decision
+from you, Unity access or a playtest. It never invents those.
+
+---
+
+## 13. Naming and identity
+
+**Working title: SPIREBORN.** See `PROGRESS.md` decision D1; the final name is yours to choose.
+
+Words we avoid because they are strongly tied to existing MOBAs: *Legends, Rift, Summoner, Champion, Nexus,
+Inhibitor, Baron, Runes, Ancient, Radiant/Dire, Heroes of…*, and *Wardens* (already used by another MOBA
+on Steam). **[Guessing]** None of the names below were found as existing games in one web search; run a
+trademark search (EUIPO, USPTO), a Steam search and a domain check before committing.
+
+### Candidates
+
+| Name | Setting in one line | Pros | Cons |
+|---|---|---|---|
+| **Spireborn** (recommended) | Rival clans grow living stone spires out of a broken world-tree; whoever topples the other's Heartspire claims its roots. | Towers *are* the lore; the map tells the story; easy logo (a spire). | "-born" suffix is common in fantasy titles. |
+| Hollow Crown | Ten heirs fight over the shards of a dead king's crown. | Strong character hook (every character is a claimant). | Shakespeare/TV associations; less tied to the map. |
+| Lanternfall | The sun died; two cities fight over the last lanterns that hold its light. | Great visual language (light vs dark doubles as fog of war). | Several indie titles use "-fall" names **[Guessing]**. |
+| Tidewright | A drowned world; floating fortresses ram each other along currents. | Unusual setting for the genre. | Water maps are expensive to make readable. |
+
+### Spireborn glossary (replaces genre terms)
+
+| Genre term | Spireborn term |
+|---|---|
+| Hero / champion | **Rootbound** (each character is bound to a root of the world-tree) |
+| Base core | **Heartspire** |
+| Tower | **Thornspire** |
+| Lane minions | **Sproutlings** |
+| Jungle | **The Tangle** |
+| Neutral objectives | **The Grafted Elk** (team-wide buff) and **The Rotwyrm** (siege buff) |
+| Items | **Grafts** |
+| Map | **The Sundered Grove** |
+
+### Starter roster: six original Rootbound, each built around one mechanic
+
+| Rootbound | Role | Signature mechanic (what makes the kit unique) |
+|---|---|---|
+| **Brakka the Mason** | Tank / engage | Raises stone walls that become real terrain for 4 s: they block paths *and* projectiles for both teams. |
+| **Ilse Vantor** | Ranged carry | Each attack threads a tether to the target; three tethers let her reel the target in or reel herself out. |
+| **Quill** | Control mage | Paints glyphs on the ground; overlapping glyphs combine into a third, stronger effect. |
+| **Sorrel** | Support | Plants seeds that bloom into heals after 2 s; enemies can trample seeds, so placement is a skill. |
+| **Kesh** | Assassin | Can hitch a ride inside an allied Sproutling and burst out of it; counter-play is killing the wave. |
+| **Odo & Fen** | Fighter (post-MVP) | Two bodies, one health bar; swap which one you control. Complex, so it ships after the MVP. |
+
+---
+
+## 14. Sources and further reading
+
+- Unity 6.7 LTS announcement: <https://unity.com/blog/unity-6.7-lts-is-now-available>
+- Unity, "How to choose the right netcode for your game": <https://unity.com/blog/games/how-to-choose-the-right-netcode-for-your-game>
+- Riot Games tech blog, "Determinism in League of Legends" series: <https://technology.riotgames.com/>
+- Gabriel Gambetta, "Fast-Paced Multiplayer": <https://www.gabrielgambetta.com/client-server-game-architecture.html>
+- Valve, "Source Multiplayer Networking": <https://developer.valvesoftware.com/wiki/Source_Multiplayer_Networking>
+- Glenn Fiedler, Gaffer on Games (snapshot compression, networked physics): <https://gafferongames.com/>
+- LiteNetLib: <https://github.com/RevenantX/LiteNetLib>
+- GameCI: <https://game.ci/>
+- Claude Code `/goal`: <https://code.claude.com/docs/en/goal>; hooks: <https://code.claude.com/docs/en/hooks>
+- Tim Ford, "Overwatch Gameplay Architecture and Netcode", GDC 2017 (ECS + netcode in a shipped competitive game).
+- Dave Mark, utility AI talks at GDC (infinite-axis utility systems).
