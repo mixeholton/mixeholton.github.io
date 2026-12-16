@@ -5,7 +5,7 @@ P="${CLAUDE_PROJECT_DIR:-$(pwd)}/moba/PROGRESS.md"
 [ -f "$P" ] || exit 0
 ms=$(grep -m1 '^Current milestone:' "$P" | sed 's/^Current milestone: *//')
 gate=$(grep -m1 '^Stop gate:' "$P" | sed 's/^Stop gate: *//')
-echo "MOBA project (Spireborn): current milestone ${ms:-?}, stop gate ${gate:-?}."
+echo "MOBA project (Hollow Crown): current milestone ${ms:-?}, stop gate ${gate:-?}."
 echo "Read moba/BLUEPRINT.md before technical decisions; use the moba-dev skill to continue work."
 blocked=$(awk '/^## Blocked/{f=1;next} /^## /{f=0} f && /^- /' "$P")
 [ -n "$blocked" ] && { echo "Open blockers:"; echo "$blocked"; }

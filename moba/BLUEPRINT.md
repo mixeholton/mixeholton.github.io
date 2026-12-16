@@ -1,4 +1,4 @@
-# SPIREBORN (working title): MOBA blueprint for Unity
+# HOLLOW CROWN: MOBA blueprint for Unity
 
 > An original 5v5 lane-battle game in the genre that League of Legends and Dota made popular.
 > **Not a League of Legends remake.** No Riot names, characters, maps, art, sounds or UI layouts.
@@ -21,10 +21,12 @@ Confidence tags used in this document:
    That is why this blueprint puts the entire game rule set in a **pure C# simulation** (§2) that builds and
    tests with the plain .NET SDK. Unity-side work (scenes, prefabs, shaders, PlayMode tests) needs either
    a machine with Unity attached to the session, or GameCI with a licence secret (§11.5).
-3. **[Likely] Scope kills more MOBAs than tech does.** The MVP is **one map, 3v3 on two lanes, six characters,
-   ~20 items, bots and private online matches.** 5v5 and three lanes come after the MVP is fun.
-4. **[Likely] This repository is your GitHub Pages site.** Anything committed here can be served publicly by
-   Pages. Move the game into its own repository before the first line of Unity code (decision D4).
+3. **[Likely] Scope kills more MOBAs than tech does.** The owner chose **5v5 for the MVP** (D2): one map with
+   three lanes and a jungle, **ten Claimants**, ~30 items, bots and private online matches. Compared with a 3v3
+   start that roughly doubles map work, roster work and bot coordination. To protect the schedule: the sim and
+   netcode are team-size agnostic, so automated tests also run 1v1 and 3v3 setups, and the first human playtests
+   may use 5v5 with bots filling empty slots.
+4. **[Certain] The game lives in its own private repository** (D4), not in the owner's GitHub Pages site.
 
 ---
 
@@ -50,17 +52,17 @@ Confidence tags used in this document:
 ## 2. Solution architecture
 
 ```
-spireborn/
+hollow-crown/
 ├─ sim/                         pure C#, netstandard2.1 + net10.0, NO UnityEngine
-│  ├─ Spireborn.Sim/            world, entities, systems, abilities, map, pathing, fog
-│  ├─ Spireborn.Sim.Tests/      NUnit: unit, property, determinism, golden replays
-│  ├─ Spireborn.Bots/           utility-AI bots (emit the same commands as players)
-│  ├─ Spireborn.Net/            protocol, snapshot encode/decode, LiteNetLib glue
-│  ├─ Spireborn.Server/         headless match server (console app)
-│  └─ Spireborn.Harness/        CLI: run N bot matches at max speed, soak, balance reports
+│  ├─ HollowCrown.Sim/            world, entities, systems, abilities, map, pathing, fog
+│  ├─ HollowCrown.Sim.Tests/      NUnit: unit, property, determinism, golden replays
+│  ├─ HollowCrown.Bots/           utility-AI bots (emit the same commands as players)
+│  ├─ HollowCrown.Net/            protocol, snapshot encode/decode, LiteNetLib glue
+│  ├─ HollowCrown.Server/         headless match server (console app)
+│  └─ HollowCrown.Harness/        CLI: run N bot matches at max speed, soak, balance reports
 ├─ unity/                       Unity 6.7 LTS project
 │  ├─ Packages/                 Sim + Net imported as source (asmdef) or as local UPM package
-│  └─ Assets/Spireborn/
+│  └─ Assets/HollowCrown/
 │     ├─ View/                  entity views, interpolation buffers, VFX/SFX triggers
 │     ├─ Input/                 Input System actions → sim Commands
 │     ├─ UI/                    UI Toolkit HUD, shop, scoreboard, minimap
@@ -69,7 +71,7 @@ spireborn/
 └─ tools/                       verify.sh, content export, replay viewer, CI scripts
 ```
 
-**[Certain] Rule:** `Spireborn.Sim` must compile without `UnityEngine`. The asmdef sets
+**[Certain] Rule:** `HollowCrown.Sim` must compile without `UnityEngine`. The asmdef sets
 `noEngineReferences: true`, and the PostToolUse lint hook (§12) flags violations as you edit.
 
 ### 2.1 Simulation core
@@ -103,7 +105,7 @@ spireborn/
   damage over time. Crowd-control rules are written once and tested once.
 - **Economy:** passive gold, last-hit gold, kill/assist gold with bounties, experience shared in range, items with
   build paths, recall-to-shop.
-- **Map:** two lanes (MVP) → three lanes, jungle camps, two neutral objectives, base core.
+- **Map:** three lanes, jungle camps, the Hollow Crown and the Gaoler as neutral objectives, a Throne per team (§13).
 - **Pathfinding:** Unity bakes the NavMesh; an exporter writes polygons to JSON; the sim runs **A\* over the
   navmesh polygons + funnel-algorithm string pulling**. Minions follow lane waypoints with local separation
   steering. Characters get **RVO-lite** avoidance against minions only. **[Guessing]** Measure before reaching
@@ -206,7 +208,7 @@ every public type has one-line doc comment saying what it owns.
 | Topic | Decision |
 |---|---|
 | Tick / send rate | Server 30 Hz simulation, 30 Hz snapshots; client input sent on the same frame it is produced (do not wait for a tick boundary). |
-| Snapshot encoding | Delta against the last snapshot the client acknowledged; bit-packed, quantised positions (1 cm), angles (8 bit), health as integers. Target **< 8 kB/s per client** at 3v3. **[Guessing]**: measure. |
+| Snapshot encoding | Delta against the last snapshot the client acknowledged; bit-packed, quantised positions (1 cm), angles (8 bit), health as integers. Target **< 12 kB/s per client** at 5v5. **[Guessing]**: measure. |
 | Channels | Unreliable-sequenced for snapshots; reliable-ordered for commands that must not be lost (buy, level up, chat). Movement commands are unreliable but resent each frame until acknowledged. |
 | Interest management | Fog-of-war culling (§2.2) + distance culling for visible units. |
 | Lag | Hit detection is server-side on server state; projectiles are slow enough that no rewind is needed. **[Likely]** MOBAs do not need FPS-style lag compensation. |
@@ -225,7 +227,7 @@ every public type has one-line doc comment saying what it owns.
 | Client CPU frame | ≤ 6.9 ms main thread at 144 fps; ≤ 4 ms for game scripts. |
 | GC | **0 bytes allocated per frame** in steady-state gameplay (Profiler: GC Alloc column). |
 | Draw calls / SetPass | ≤ 1,500 draw calls, ≤ 150 SetPass calls in a team fight. |
-| Server tick | ≤ 3 ms per tick per 3v3 match, ≤ 5 ms for 5v5, so one core hosts several matches. |
+| Server tick | ≤ 5 ms per tick per 5v5 match, so one core hosts several matches. |
 | Input latency | Click → move indicator → character turning in the same frame (predicted). |
 | Load | Match load ≤ 15 s on SSD. |
 
@@ -269,7 +271,7 @@ every public type has one-line doc comment saying what it owns.
 8. **Readability:** silhouettes distinct at default zoom; one colour language (allies blue/cyan, enemies red/orange,
    neutral yellow); characters readable at 50% screen-space size.
 9. **Camera:** smooth edge-pan, locked/unlocked toggle, space to centre, no motion sickness from shake.
-10. **Pacing targets:** first meaningful fight by minute 3, matches 18 to 25 min (3v3) or 25 to 35 min (5v5),
+10. **Pacing targets:** first meaningful fight by minute 3, matches 25 to 35 min,
     comeback mechanics through bounties.
 
 Reading list for this section: Steve Swink, *Game Feel* (2008); Jonasson & Purho, "Juice it or lose it"
@@ -309,7 +311,7 @@ Reaction time is an **artificial delay on perception**, not on execution, so bot
 - **Soak:** 1,000 headless matches per night at max speed. Invariants: no exceptions, no NaN positions,
   no unit stuck > 10 s, every match ends in < 60 sim-minutes, gold and XP totals are conserved.
 - **Balance:** win rate per character and per item across Hard-vs-Hard matches; flag anything outside 45 to 55%.
-- **Network:** 6 bot clients play through LiteNetLib with 150 ms latency and 5% loss; the match must finish and
+- **Network:** 10 bot clients play through LiteNetLib with 150 ms latency and 5% loss; the match must finish and
   final state hashes on server and replay must match.
 - **Performance:** the Harness reports server ms/tick p50/p95/p99 for every soak run; fail CI on regressions > 10%.
 
@@ -440,45 +442,75 @@ from you, Unity access or a playtest. It never invents those.
 
 ## 13. Naming and identity
 
-**Working title: SPIREBORN.** See `PROGRESS.md` decision D1; the final name is yours to choose.
+**Name: HOLLOW CROWN** (decided 2026-12-16, decision D1). **[Guessing]** One web search found no game by that
+name, but it is a common English phrase (Shakespeare; the BBC series *The Hollow Crown*). Before spending money on
+it, run a trademark search (EUIPO, USPTO, classes 9 and 41), a Steam search and a domain check. A common phrase
+is easy to remember but harder to own and to find in search, so plan on a distinctive logo and a subtitle if needed.
 
-Words we avoid because they are strongly tied to existing MOBAs: *Legends, Rift, Summoner, Champion, Nexus,
-Inhibitor, Baron, Runes, Ancient, Radiant/Dire, Heroes of…*, and *Wardens* (already used by another MOBA
-on Steam). **[Guessing]** None of the names below were found as existing games in one web search; run a
-trademark search (EUIPO, USPTO), a Steam search and a domain check before committing.
+Words we avoid because they are strongly tied to existing MOBAs or games: *Legends, Rift, Summoner, Champion,
+Nexus, Inhibitor, Baron, Runes, Ancient, Radiant/Dire, Heroes of…, Wardens, Hollow Knight*.
 
-### Candidates
+### Setting
 
-| Name | Setting in one line | Pros | Cons |
-|---|---|---|---|
-| Spireborn (first pick, now downgraded) | Rival clans grow living stone spires out of a broken world-tree; whoever topples the other's Heartspire claims its roots. | Towers *are* the lore; the map tells the story; easy logo (a spire). | "Spire" in games is strongly tied to *Slay the Spire*; a platformer called *Spirebound* exists. |
-| Hollow Crown | Ten heirs fight over the shards of a dead king's crown. | Strong character hook (every character is a claimant). | Shakespeare/TV associations; less tied to the map. |
-| **Lanternfall** (recommended 2026-12-16) | The sun died; two cities fight over the last lanterns that hold its light. | Great visual language (light vs dark doubles as fog of war). | Several indie titles use "-fall" names **[Guessing]**. |
-| Tidewright | A drowned world; floating fortresses ram each other along currents. | Unusual setting for the genre. | Water maps are expensive to make readable. |
+The Hollow King ruled for three hundred years and was found dead on his throne with his crown cracked and empty.
+Every noble house, guild, cult and outlaw with a drop of a claim to the throne raised an army. The war is fought
+in **the Hollow Court**: the ruined palace grounds where the crown waits for whoever is strong enough to wear it.
+Every playable character is a **Claimant** with a personal reason to want the throne, which gives each one a
+built-in story, rivalries and voice lines for free.
 
-### Spireborn glossary (replaces genre terms)
+Tone: **dark court fantasy with a gothic edge**: candlelit ruins, banners, masks, executioners and jesters.
+Grim, but with wit; readable bright team colours on top of a muted world.
 
-| Genre term | Spireborn term |
+### Glossary (replaces genre terms)
+
+| Genre term | Hollow Crown term |
 |---|---|
-| Hero / champion | **Rootbound** (each character is bound to a root of the world-tree) |
-| Base core | **Heartspire** |
-| Tower | **Thornspire** |
-| Lane minions | **Sproutlings** |
-| Jungle | **The Tangle** |
-| Neutral objectives | **The Grafted Elk** (team-wide buff) and **The Rotwyrm** (siege buff) |
-| Items | **Grafts** |
-| Map | **The Sundered Grove** |
+| Hero / champion | **Claimant** |
+| Base core | **Throne** (destroy the enemy Throne to win) |
+| Tower | **Bulwark** |
+| Lane minions | **Levies** (conscript soldiers each house raises) |
+| Jungle | **The Hollows** |
+| Jungle camps | **Poachers**, **Ravens**, **Boar Pens**, **Wolfwardens** |
+| Items | **Regalia** |
+| Map | **The Hollow Court** (three roads: **King's Road** in the middle, **the Moat** and **the Orchard** on the sides) |
+| Big objective | **The Hollow Crown** (see below) |
+| Siege objective | **The Gaoler**: a giant jailer in the dungeons; killing him gives your Levies battering rams for 3 minutes |
 
-### Starter roster: six original Rootbound, each built around one mechanic
+### Signature mechanic: the Hollow Crown itself
 
-| Rootbound | Role | Signature mechanic (what makes the kit unique) |
+At minute 20 the crown appears on the dais in the centre of the map. A Claimant who channels on it for 3 s
+becomes **Crowned**:
+
+- the whole team gains an aura (bonus damage and faster Levies) while the Crowned one lives;
+- the Crowned one is **visible to the enemy at all times** and moves 10% slower;
+- on death the crown **drops where they fell**, and anyone can pick it up.
+
+**[Likely]** This turns the late game into a readable fight over one object that everybody can see, ties the
+name to the gameplay, and is not a copy of any existing MOBA objective. **[Guessing]** All numbers are
+starting points for playtests.
+
+### MVP roster: ten Claimants (5v5 needs ten for no mirror matches)
+
+| Claimant | Role | Signature mechanic (what makes the kit unique) |
 |---|---|---|
-| **Brakka the Mason** | Tank / engage | Raises stone walls that become real terrain for 4 s: they block paths *and* projectiles for both teams. |
-| **Ilse Vantor** | Ranged carry | Each attack threads a tether to the target; three tethers let her reel the target in or reel herself out. |
-| **Quill** | Control mage | Paints glyphs on the ground; overlapping glyphs combine into a third, stronger effect. |
-| **Sorrel** | Support | Plants seeds that bloom into heals after 2 s; enemies can trample seeds, so placement is a skill. |
-| **Kesh** | Assassin | Can hitch a ride inside an allied Sproutling and burst out of it; counter-play is killing the wave. |
-| **Odo & Fen** | Fighter (post-MVP) | Two bodies, one health bar; swap which one you control. Complex, so it ships after the MVP. |
+| **Brakka, the Royal Mason** | Solo lane tank | Raises stone walls that become real terrain for 4 s: they block paths *and* projectiles for both teams. |
+| **Sir Grael, the Oathbound** | Solo lane fighter | Swears an oath at the start of a fight ("I will not retreat", "I will guard my ally"). Keeping it powers him up; breaking it stuns him. |
+| **Kesh, the Turncloak** | Jungle assassin | Hides inside an allied Levy and bursts out of it; counter-play is killing the wave. |
+| **Mordaunt, the Headsman** | Jungle fighter | Hits fill a visible **Sentence** bar on the target; when the Sentence exceeds their health he can execute. The Sentence decays out of combat, so victims can escape and reset it. |
+| **Quill, the Court Scribe** | Mid control mage | Writes glyphs on the ground; overlapping glyphs combine into a third, stronger effect. |
+| **Lady Vesper, the Lamplighter** | Mid vision mage | Lights and snuffs lanterns: enemies standing in her darkness lose their own vision range. Plays directly with the fog-of-war system. |
+| **Ilse, the Huntmistress** | Ranged carry | Each attack threads a tether to the target; three tethers let her reel the target in or herself out. |
+| **Rook, the Siege Engineer** | Ranged carry | Deploys a ballista: huge range and damage while deployed, nothing while packing up. Positioning carry. |
+| **Sorrel, the Dead Queen's Gardener** | Support | Plants seeds that bloom into heals after 2 s; enemies can trample seeds, so placement is a skill. |
+| **Mother Wren, the Abbess** | Support | Binds two allies with a vow: damage is split between them, and if the vow holds for 4 s both are healed. |
+
+Post-MVP: **Odo & Fen, the Twin Heirs** (two bodies, one health bar, swap control) and **Pell, the Jester**
+(swaps places with whatever his juggling pins hit).
+
+### Earlier name candidates (kept for the record)
+
+Spireborn (dropped: "Spire" is strongly tied to *Slay the Spire*; *Spirebound* exists), Lanternfall, Sundergrove,
+Ashgrove, Tidewright.
 
 ---
 

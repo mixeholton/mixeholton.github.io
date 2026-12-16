@@ -8,7 +8,7 @@ f=$(printf '%s' "$input" | jq -r '.tool_input.file_path // empty' 2>/dev/null)
 case "$f" in *.cs) ;; *) exit 0 ;; esac
 issues=""
 add() { issues="${issues}\n- $1"; }
-if printf '%s' "$f" | grep -q 'Spireborn\.\(Sim\|Bots\|Net\)/'; then
+if printf '%s' "$f" | grep -q 'HollowCrown\.\(Sim\|Bots\|Net\)/'; then
   grep -nE '^\s*using\s+UnityEngine|UnityEngine\.' "$f" >/dev/null && add "Sim/Bots/Net must not reference UnityEngine (BLUEPRINT §2)."
   grep -nE 'new\s+(System\.)?Random\s*\(|UnityEngine\.Random' "$f" >/dev/null && add "Use the match PCG32 stream, not System.Random/UnityEngine.Random (determinism)."
   grep -nE 'DateTime\.(Now|UtcNow)|Stopwatch\.GetTimestamp|Environment\.TickCount|Guid\.NewGuid' "$f" | grep -v '// lint-ok' >/dev/null && add "Wall-clock time or GUIDs in the sim break determinism; use the tick counter (add '// lint-ok' only for profiling code)."

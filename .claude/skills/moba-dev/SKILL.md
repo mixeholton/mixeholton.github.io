@@ -1,6 +1,6 @@
 ---
 name: moba-dev
-description: Run one disciplined iteration of building the Spireborn MOBA (Unity client + pure C# simulation, bots, multiplayer) from moba/BLUEPRINT.md and moba/PROGRESS.md. Use with /loop /moba-dev, /goal, or by hand when asked to continue the MOBA.
+description: Run one disciplined iteration of building the Hollow Crown MOBA (Unity client + pure C# simulation, bots, multiplayer) from moba/BLUEPRINT.md and moba/PROGRESS.md. Use with /loop /moba-dev, /goal, or by hand when asked to continue the MOBA.
 ---
 
 # moba-dev: one iteration
@@ -33,7 +33,7 @@ checked, change `Current milestone:` to the next one.
 ## 4. Do the task
 
 - Sim work: **write the test first**, watch it fail, then implement.
-- Respect the BLUEPRINT rules: no `UnityEngine` in `Spireborn.Sim`; PCG32 only for randomness; no wall-clock
+- Respect the BLUEPRINT rules: no `UnityEngine` in `HollowCrown.Sim`; PCG32 only for randomness; no wall-clock
   time in the sim; no per-tick allocations; data-driven abilities.
 - Keep the change small enough to review in one sitting. If the task is bigger, split it into sub-tasks in
   `PROGRESS.md` and do the first one.

@@ -1,4 +1,4 @@
-# SPIREBORN: progress
+# HOLLOW CROWN: progress
 
 Stop gate: ON
 Current milestone: M0
@@ -7,18 +7,18 @@ Current milestone: M0
 
 ## Blocked
 
-- Blocked: M0 decisions D1 to D4 need the owner. M1 to M5 can start once D2 and D4 are answered.
+- Blocked: D4 repository move. The owner must create the private GitHub repository `hollow-crown` and give the Claude GitHub App access; this session could not create it (GitHub refused: integration not allowed to create repositories).
 
 ## M0: Decisions (owner)
 
-- [ ] D1 Final name (working title: Spireborn; see BLUEPRINT §13)
-- [ ] D2 MVP scope confirmed: one map, 3v3 on two lanes, six characters, bots, private online matches
-- [ ] D3 Unity access for M6+: attached machine with Unity 6.7 LTS, or GameCI with a UNITY_LICENSE secret
-- [ ] D4 Move the game to its own repository (this one is a GitHub Pages site)
+- [x] D1 Name: **Hollow Crown** (2026-12-16; trademark/Steam/domain check still to do, BLUEPRINT §13)
+- [x] D2 MVP scope: **5v5**, one map with three lanes + jungle, ten Claimants, bots, private online matches (2026-12-16)
+- [x] D3 Unity access: **the owner's computer attached to the session** (Remote Control) with Unity 6.7 LTS installed; needed from M6 (2026-12-16)
+- [ ] D4 Move the game to its own private repository `hollow-crown`: decided yes (2026-12-16); waiting for the repository to exist
 
 ## M1: Sim core skeleton (no Unity)
 
-- [ ] .NET solution: Spireborn.Sim (netstandard2.1 + net10.0), Spireborn.Sim.Tests (NUnit)
+- [ ] .NET solution: HollowCrown.Sim (netstandard2.1 + net10.0), HollowCrown.Sim.Tests (NUnit)
 - [ ] PCG32 random generator + tests (known sequence for a known seed)
 - [ ] Unit pool: UnitId with generation, pooled Unit objects per BLUEPRINT §2.4, zero per-tick allocation test
 - [ ] Fixed 30 Hz tick loop with the system order from BLUEPRINT §2.1
@@ -40,32 +40,35 @@ Current milestone: M0
 
 ## M3: Map and match
 
-- [ ] Map JSON format: lanes, waypoints, navmesh polygons, walls, brush, spawn points
+- [ ] Map JSON format: three lanes, jungle camps, waypoints, navmesh polygons, walls, brush, spawn points
 - [ ] Navmesh A* + funnel pathing; tests on tricky corners
 - [ ] Spatial hash for range queries
 - [ ] Minion waves, lane following, target acquisition rules
-- [ ] Thornspires (towers) with target priority rules; Heartspire; win condition
+- [ ] Bulwarks (towers) with target priority rules; Thrones; win condition
 - [ ] Fog of war grid per team at 10 Hz
-- [ ] Items and shop (buy only in base), recall
-- [ ] Full Dummy-bot vs Dummy-bot match runs headless to a winner
+- [ ] Jungle camps and the Gaoler (siege buff)
+- [ ] The Hollow Crown objective: spawn at 20 min, channel, Crowned aura, always visible, drops on death
+- [ ] Regalia (items) and shop (buy only in base), recall
+- [ ] Ten MVP Claimants as JSON kits (BLUEPRINT §13), each with at least one test of its signature mechanic
+- [ ] Full 5v5 Dummy-bot match runs headless to a winner (also 1v1 and 3v3 test setups)
 
 ## M4: Bots and harness
 
 - [ ] Perception filtered by team vision
 - [ ] Utility AI: considerations, curves, commitment bonus
 - [ ] Easy / Medium / Hard tiers with perception delay
-- [ ] Team coordinator: lane assignment, objectives, grouping
-- [ ] Spireborn.Harness CLI: N matches at max speed, invariants, ms/tick p50/p95/p99
+- [ ] Team coordinator: roles (solo, jungle, mid, carry, support), objectives, grouping, contesting the Crown
+- [ ] HollowCrown.Harness CLI: N matches at max speed, invariants, ms/tick p50/p95/p99
 - [ ] Balance report: win rate per character and item
 - [ ] Golden replays recorded and checked in verify.sh
 
 ## M5: Network
 
 - [ ] Protocol: commands, snapshots, delta encoding, quantisation
-- [ ] Spireborn.Server headless match server on LiteNetLib
+- [ ] HollowCrown.Server headless match server on LiteNetLib
 - [ ] Fog-of-war interest management (server sends only visible units)
 - [ ] Bot clients connect over the network
-- [ ] Chaos test: 150 ms latency, 5% loss; match finishes; replay hash matches
+- [ ] Chaos test with 10 bot clients: 150 ms latency, 5% loss; match finishes; replay hash matches
 - [ ] Reconnect with full snapshot
 - [ ] Bandwidth measured per client and logged
 
@@ -118,3 +121,4 @@ Current milestone: M0
 ## Log
 
 - 2026-12-15 Blueprint, progress file, moba-dev skill and hooks created. No game code yet.
+- 2026-12-16 Object model added (BLUEPRINT §2.4). Decisions: name Hollow Crown, 5v5 MVP, Unity via attached computer, own repo. Repository creation refused by GitHub for this session; owner to create it.

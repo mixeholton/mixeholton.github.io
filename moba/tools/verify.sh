@@ -17,7 +17,7 @@ else dotnet test "$sln" --nologo -v q 2>&1 | tail -15; [ "${PIPESTATUS[0]}" -eq 
 fi
 
 step "bot soak"
-harness=$(find "$here" -maxdepth 3 -type d -name 'Spireborn.Harness' | head -1)
+harness=$(find "$here" -maxdepth 3 -type d -name 'HollowCrown.Harness' | head -1)
 if [ -z "$harness" ]; then skip "no harness yet (M4)"
 elif command -v dotnet >/dev/null; then dotnet run --project "$harness" -c Release -- soak --matches "${SOAK_MATCHES:-20}" 2>&1 | tail -15; [ "${PIPESTATUS[0]}" -eq 0 ] || fail=1
 fi
