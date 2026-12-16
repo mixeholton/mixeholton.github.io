@@ -76,9 +76,10 @@ spireborn/
 
 - **Fixed tick:** 30 Hz (33.3 ms). Each tick: `ApplyCommands → Ai(minions, monsters) → Movement → Combat →
   Projectiles → StatusEffects → Economy → Vision → Cleanup → Events`. The order is fixed and tested.
-- **Entity storage:** struct-of-arrays per component type in pooled, pre-sized arrays, using dense IDs with a
-  generation counter (`EntityId = index | generation << 20`). No per-tick allocation. **[Likely]** A MOBA has
-  only ~200 to 400 live entities, so a full ECS framework is unnecessary. Cache-friendly arrays are enough.
+- **Entity storage:** pooled plain C# `Unit` objects held in one list, addressed by `UnitId` (index + generation,
+  so a stale ID to a dead, recycled unit never hits the wrong unit). No per-tick allocation. **[Likely]** A MOBA
+  has only ~200 to 400 live units, so struct-of-arrays or a full ECS buys little speed and costs a lot of
+  readability. Revisit only if the server profile says so (see §2.4). *(Revised 2026-12-16: was struct-of-arrays.)*
 - **Commands (the only way to change the world):** `Move(point)`, `AttackMove(point)`, `Attack(target)`,
   `Cast(slot, point|target|direction)`, `Stop`, `Buy(item)`, `Sell(slot)`, `LevelUp(slot)`, `Recall`, `Ping`.
   Players, bots, replays and tests all go through this single path.
@@ -120,6 +121,83 @@ spireborn/
   the server position with a smoothed correction (snap if error > 1.5 m, blend over 100 ms otherwise).
 - Ability casts start their wind-up animation and sound locally on input (cosmetic only), so the game
   never feels like it is waiting for the server. Damage numbers appear only when the server confirms.
+
+### 2.4 Code structure and object model (readable first, scales by data)
+
+**[Likely]** In a MOBA, "scaling" means *content* scaling (character 40 must be a data file, not a new class
+hierarchy) and *team* scaling (clear boundaries), not millions of entities. So the rules are:
+
+1. **Composition, not inheritance.** There is one `Unit` class. Hero, minion, tower, monster and core differ by
+   their `UnitDefinition` data and which parts they carry, never by subclass (`Hero : Unit : Entity` is banned).
+2. **One system = one file = one job**, run in a fixed order by `Match.Tick()`. A system reads and changes units;
+   it never calls another system directly. Cross-system talk goes through `World` services or events.
+3. **Definitions are immutable data; units are mutable state.** `AbilityDefinition` comes from JSON and is
+   shared; `AbilitySlot` holds this unit's cooldown and rank.
+4. **Abilities are lists of small effects.** A new kit is a JSON file; new C# is needed only for a new effect type.
+5. **The only way in is a `Command`; the only way out is an `Event`.** Players, bots, replays and tests all use
+   that same door.
+
+```
+Match                         Tick(), owns everything below, fixed system order
+├─ World                      Units, SpatialGrid, Map, Rng (PCG32), CurrentTick, services:
+│  ├─ Combat                    Deal(source, target, type, amount) – the one damage path
+│  ├─ Spawner                   SpawnUnit / SpawnProjectile / SpawnArea, all pooled
+│  └─ Vision                    CanSee(team, unit)
+├─ Systems (ordered)          CommandSystem, CastSystem, MovementSystem, AttackSystem,
+│                             ProjectileSystem, AreaSystem, StatusSystem, EconomySystem,
+│                             VisionSystem, DeathSystem
+└─ Events                     outgoing list per tick → network + Unity view
+
+Unit (pooled)                 Id, Team, Definition, Position, Facing, Radius
+├─ Stats                        base + growth + modifiers (flat / %add / %mult, by source)
+├─ Health                       Current, Max, Shields
+├─ AbilitySlots[]               Definition, Rank, CooldownLeft
+├─ Statuses                     active crowd control and buffs
+├─ Order                        current Move / Attack / Cast intent
+├─ Inventory?                   heroes only
+└─ Brain?                       minions, towers, monsters (bots drive heroes via Commands instead)
+
+AbilityDefinition (JSON)      Id, Targeting, CastTime, Cooldown[], Cost[], Effects[]
+IEffect                       void Apply(EffectContext ctx)  – Damage, Heal, Shield, Dash, …
+```
+
+What one ability looks like (the whole thing; no C# needed):
+
+```json
+{
+  "id": "mason.raise_wall",
+  "targeting": { "type": "Point", "range": 7.0 },
+  "castTime": 0.25,
+  "cooldown": [14, 13, 12, 11, 10],
+  "cost": [60, 65, 70, 75, 80],
+  "effects": [
+    { "type": "SpawnWall", "length": 5.0, "duration": 4.0 },
+    { "type": "Damage", "damageType": "Magic", "amount": [80, 120, 160, 200, 240],
+      "scaling": { "abilityPower": 0.6 }, "area": { "shape": "Line", "length": 5.0, "width": 1.0 } }
+  ]
+}
+```
+
+And one effect type in C# (every effect is about this size):
+
+```csharp
+public sealed class DamageEffect : IEffect
+{
+    public DamageType DamageType;
+    public RankedValue Amount;
+    public Scaling Scaling;
+
+    public void Apply(EffectContext ctx)
+    {
+        float amount = Amount.At(ctx.Rank) + Scaling.From(ctx.Caster.Stats);
+        foreach (Unit target in ctx.Targets)
+            ctx.World.Combat.Deal(ctx.Caster, target, DamageType, amount);
+    }
+}
+```
+
+Size limits that keep it readable: files ≤ 400 lines, methods ≤ 40 lines, no static mutable state, no singletons,
+every public type has one-line doc comment saying what it owns.
 
 ---
 
@@ -373,9 +451,9 @@ trademark search (EUIPO, USPTO), a Steam search and a domain check before commit
 
 | Name | Setting in one line | Pros | Cons |
 |---|---|---|---|
-| **Spireborn** (recommended) | Rival clans grow living stone spires out of a broken world-tree; whoever topples the other's Heartspire claims its roots. | Towers *are* the lore; the map tells the story; easy logo (a spire). | "-born" suffix is common in fantasy titles. |
+| Spireborn (first pick, now downgraded) | Rival clans grow living stone spires out of a broken world-tree; whoever topples the other's Heartspire claims its roots. | Towers *are* the lore; the map tells the story; easy logo (a spire). | "Spire" in games is strongly tied to *Slay the Spire*; a platformer called *Spirebound* exists. |
 | Hollow Crown | Ten heirs fight over the shards of a dead king's crown. | Strong character hook (every character is a claimant). | Shakespeare/TV associations; less tied to the map. |
-| Lanternfall | The sun died; two cities fight over the last lanterns that hold its light. | Great visual language (light vs dark doubles as fog of war). | Several indie titles use "-fall" names **[Guessing]**. |
+| **Lanternfall** (recommended 2026-12-16) | The sun died; two cities fight over the last lanterns that hold its light. | Great visual language (light vs dark doubles as fog of war). | Several indie titles use "-fall" names **[Guessing]**. |
 | Tidewright | A drowned world; floating fortresses ram each other along currents. | Unusual setting for the genre. | Water maps are expensive to make readable. |
 
 ### Spireborn glossary (replaces genre terms)

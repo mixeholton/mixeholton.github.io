@@ -20,7 +20,7 @@ Current milestone: M0
 
 - [ ] .NET solution: Spireborn.Sim (netstandard2.1 + net10.0), Spireborn.Sim.Tests (NUnit)
 - [ ] PCG32 random generator + tests (known sequence for a known seed)
-- [ ] Entity store: dense IDs with generation, struct-of-arrays components, pooling, zero per-tick allocation test
+- [ ] Unit pool: UnitId with generation, pooled Unit objects per BLUEPRINT §2.4, zero per-tick allocation test
 - [ ] Fixed 30 Hz tick loop with the system order from BLUEPRINT §2.1
 - [ ] Command queue: Move, Stop (others stubbed)
 - [ ] Straight-line movement with radius + speed; arrival test
