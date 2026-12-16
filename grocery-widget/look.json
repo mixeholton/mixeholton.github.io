@@ -1,0 +1,15 @@
+{
+  "level": 3,
+  "use": "personal",
+  "core": "grocery items still to buy, each with a tick; add an item; clear ticked items; count left",
+  "asked": "none",
+  "theme": null,
+  "manner": null,
+  "build": "groceries",
+  "ideas": [
+    {"name": "Basket count list", "body": "list layout: count of items left as hero beside the title, rows of items with ticks", "move": "bars", "holds": "a segment bar with 1 segment per item, got ones lit; count shows items left, rows show names and tick state", "own": false, "ground": "#1F5C3A, #2E7A50, #CFF0D9; dark #10301F, #1C4A31", "rows": "empty ring, item name, 1 line", "fit": 5, "calm": false},
+    {"name": "Shelf tags", "body": "list layout: each row a price-tag shaped chip holding the item name", "move": "tag", "holds": "tag holds item name, filled tag when ticked", "own": false, "ground": "#FFF4E0, #F2D9A6, #C2410C; dark #2A1F10, #4A3820", "rows": "tag chip with name and tick", "fit": 3, "calm": false},
+    {"name": "Aisle lane", "body": "count layout: a horizontal lane fills as items are ticked, rows below", "move": "lane", "holds": "lane shows share ticked, rows show names", "own": false, "ground": "#EEF3FF, #D6E0FA, #2F55C8; dark #121A30, #22304F", "rows": "ring and name", "fit": 3, "calm": false},
+    {"name": "Plain list", "body": "list layout: title and count, plain rows with ticks on one box", "move": "colors", "holds": "count left in title, rows show items", "own": false, "ground": "#F6F6F2, #E8E8E0, #3A6B35; dark #161814, #262A24", "rows": "checkbox and name", "fit": 4, "calm": true}
+  ]
+}
